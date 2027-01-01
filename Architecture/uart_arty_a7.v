@@ -9,7 +9,7 @@ input   wire uart_rx,
 output  wire uart_tx,
 inout   wire [GPIO_WIDTH-1:0] gpio,
 inout   wire i2c_scl,
-inout   wire i2c_sda,
+inout   wire i2c_sda
 //output  wire pwm_out    // NEW: Physical top-level pin for L298N ENA
 );
 
@@ -68,7 +68,7 @@ rvx #(
 .poci                     (1'b0                   ),
 .cs                       (), 
 .i2c_scl                  (i2c_scl                ),
-.i2c_sda                  (i2c_sda                ),
+.i2c_sda                  (i2c_sda                )
 //.pwm_out                  (pwm_out                )  // NEW: Connected to top-level pin
 );
 
