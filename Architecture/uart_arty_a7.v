@@ -52,8 +52,8 @@ rvx #(
 .MEMORY_SIZE              (16384                  ),
 .MEMORY_INIT_FILE         ("i2c_demo.hex"         ),
 .BOOT_ADDRESS             (32'h00000000           ),
-.GPIO_WIDTH               (3                      ),
-.PWM_WIDTH                (1                      )
+.GPIO_WIDTH               (3                      )
+//.PWM_WIDTH                (1                      )
 ) rvx_instance (
 .clock                    (clock_50mhz            ),
 .reset                    (reset_debounced        ),
