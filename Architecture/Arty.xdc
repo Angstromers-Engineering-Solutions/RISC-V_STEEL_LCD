@@ -16,3 +16,8 @@ set_property PACKAGE_PIN V11 [get_ports gpio[1]]
 set_property PACKAGE_PIN F4 [get_ports gpio[2]]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
 set_property CFGBVS VCCO [current_design]
+
+set_property PACKAGE_PIN C12 [get_ports i2c_scl]
+set_property PACKAGE_PIN B13 [get_ports i2c_sda]
+set_property IOSTANDARD LVCMOS33 [get_ports i2c_scl]
+set_property IOSTANDARD LVCMOS33 [get_ports i2c_sda]
