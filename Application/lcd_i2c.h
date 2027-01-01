@@ -2,8 +2,7 @@
 // Copyright (c) 2020-2025 RVX contributors
 // SPDX-License-Identifier: MIT
 // ----------------------------------------------------------------------------
-// Bare-metal driver for a 20x4 HD44780 LCD via a PCF8574 I2C backpack.
-// Specifically tested with JHD204A module.
+// Bare-metal driver for a 16x2 HD44780 LCD via a PCF8574 I2C backpack.
 #ifndef LCD_I2C_H
 #define LCD_I2C_H
 
@@ -11,7 +10,7 @@
 #include <stdbool.h>
 #include "i2c.h"
 
-// PCF8574 I2C address (Change to 0x3F if your backpack uses that address)
+// Default PCF8574 I2C address (0x27 or 0x3F typically)
 #define LCD_I2C_ADDR 0x27
 
 // PCF8574 Pin mappings to HD44780 (Standard Backpack Wiring)
@@ -35,11 +34,11 @@
 #define LCD_BLINKOFF   0x00
 #define LCD_ENTRYLEFT  0x02
 #define LCD_4BITMODE   0x00
-#define LCD_2LINE      0x08  // Required for 4-line displays too
+#define LCD_2LINE      0x08
 #define LCD_5x8DOTS    0x00
 
-// Row offsets for 20x4 display (HD44780 DDRAM addresses)
-static const uint8_t row_offsets[] = { 0x00, 0x40, 0x14, 0x54 };
+// Row offsets for 16x2 display (HD44780 DDRAM addresses)
+static const uint8_t row_offsets[] = { 0x00, 0x40 };
 
 typedef struct {
     I2cController *i2c;
@@ -60,9 +59,9 @@ static inline bool pcf8574_write(LcdI2c *lcd, uint8_t data) {
 // Helper: Pulse the Enable pin to latch data into the HD44780
 static inline void lcd_pulse_enable(LcdI2c *lcd, uint8_t data) {
     pcf8574_write(lcd, data | LCD_ENABLE);
-    for(volatile uint32_t i=0; i<50; i++); // ~1us delay
+    for (volatile uint32_t i = 0; i < 50; i++); // ~1us delay
     pcf8574_write(lcd, data & ~LCD_ENABLE);
-    for(volatile uint32_t i=0; i<50; i++); // ~1us delay
+    for (volatile uint32_t i = 0; i < 50; i++); // ~1us delay
 }
 
 // Helper: Write 4 bits to the LCD (value is the nibble 0x0-0xF to place on D4-D7)
@@ -78,7 +77,7 @@ static inline void lcd_write8bits(LcdI2c *lcd, uint8_t value, uint8_t mode) {
     uint8_t data = (value & LCD_DATA_MASK) | mode | lcd->backlight;
     pcf8574_write(lcd, data);
     lcd_pulse_enable(lcd, data);
-    
+
     // Send lower 4 bits
     data = ((value << 4) & LCD_DATA_MASK) | mode | lcd->backlight;
     pcf8574_write(lcd, data);
@@ -87,18 +86,18 @@ static inline void lcd_write8bits(LcdI2c *lcd, uint8_t value, uint8_t mode) {
 
 static inline void lcd_send_command(LcdI2c *lcd, uint8_t cmd) {
     lcd_write8bits(lcd, cmd, 0); // RS = 0 for command
-    
+
     // Delays calibrated for 50MHz RVX clock
     if (cmd == LCD_CLEARDISPLAY || cmd == LCD_RETURNHOME) {
-        for(volatile uint32_t i=0; i<20000; i++); // ~1.5ms
+        for (volatile uint32_t i = 0; i < 20000; i++); // ~1.5ms
     } else {
-        for(volatile uint32_t i=0; i<500; i++);   // ~40us
+        for (volatile uint32_t i = 0; i < 500; i++);   // ~40us
     }
 }
 
 static inline void lcd_send_data(LcdI2c *lcd, uint8_t data) {
     lcd_write8bits(lcd, data, LCD_REGSELECT); // RS = 1 for data
-    for(volatile uint32_t i=0; i<500; i++);   // ~40us
+    for (volatile uint32_t i = 0; i < 500; i++);   // ~40us
 }
 
 static inline void lcd_init(LcdI2c *lcd, I2cController *i2c, uint8_t addr) {
@@ -109,21 +108,21 @@ static inline void lcd_init(LcdI2c *lcd, I2cController *i2c, uint8_t addr) {
     lcd->displaymode = LCD_ENTRYLEFT;
 
     // Wait for LCD to power up (>40ms)
-    for(volatile uint32_t i=0; i<500000; i++); 
+    for (volatile uint32_t i = 0; i < 500000; i++);
 
     // Initialize in 4-bit mode (HD44780 datasheet sequence)
     lcd_write4bits(lcd, 0x03);
-    for(volatile uint32_t i=0; i<50000; i++); // >4.1ms
+    for (volatile uint32_t i = 0; i < 50000; i++); // >4.1ms
 
     lcd_write4bits(lcd, 0x03);
-    for(volatile uint32_t i=0; i<5000; i++);  // >100us
+    for (volatile uint32_t i = 0; i < 5000; i++);  // >100us
 
     lcd_write4bits(lcd, 0x03);
-    for(volatile uint32_t i=0; i<5000; i++);  // >100us
+    for (volatile uint32_t i = 0; i < 5000; i++);  // >100us
 
     lcd_write4bits(lcd, 0x02); // Set 4-bit mode
 
-    // Function set: 4-bit, 2 lines (required for 4-line too), 5x8 dots
+    // Function set: 4-bit, 2 lines, 5x8 dots
     lcd_send_command(lcd, LCD_FUNCTIONSET | LCD_4BITMODE | LCD_2LINE | LCD_5x8DOTS);
     // Display ON, cursor off, blink off
     lcd_send_command(lcd, LCD_DISPLAYCONTROL | lcd->displaycontrol);
@@ -138,8 +137,8 @@ static inline void lcd_clear(LcdI2c *lcd) {
 }
 
 static inline void lcd_set_cursor(LcdI2c *lcd, uint8_t row, uint8_t col) {
-    if (row > 3) row = 3;  // 4 rows: 0-3
-    if (col > 19) col = 19; // 20 columns: 0-19
+    if (row > 1) row = 1;   // 2 rows: 0-1
+    if (col > 15) col = 15; // 16 columns: 0-15
     lcd_send_command(lcd, LCD_SETDDRAMADDR | (col + row_offsets[row]));
 }
 
