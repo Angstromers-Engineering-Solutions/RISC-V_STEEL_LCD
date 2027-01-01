@@ -1,14 +1,18 @@
+// ----------------------------------------------------------------------------
+// Copyright (c) 2020-2025 RVX contributors
+//
+// This work is licensed under the MIT License, see LICENSE file for details.
 // SPDX-License-Identifier: MIT
-// Copyright (c) 2020-2025 RVX Project Contributors
+// ----------------------------------------------------------------------------
 
 module rvx #(
 
   // Frequency of 'clock' signal
   parameter CLOCK_FREQUENCY = 50000000  ,
   // Desired baud rate for UART unit
-  parameter UART_BAUD_RATE = 9600       ,
+  parameter UART_BAUD_RATE = 115200       ,
   // Memory size in bytes - must be a power of 2
-  parameter MEMORY_SIZE = 8192          ,
+  parameter MEMORY_SIZE = 16384         ,
   // Text file with program and data (one hex value per line)
   parameter MEMORY_INIT_FILE = ""       ,
   // Address of the first instruction to fetch from memory
@@ -16,7 +20,9 @@ module rvx #(
   // Number of available I/O ports
   parameter GPIO_WIDTH = 1              ,
   // Number of CS (Chip Select) pins for the SPI controller
-  parameter SPI_NUM_CHIP_SELECT = 1
+  parameter SPI_NUM_CHIP_SELECT = 1     
+  // Width of PWM output pins
+  //parameter PWM_WIDTH = 1
 
   ) (
 
@@ -31,18 +37,23 @@ module rvx #(
   output  wire                            sclk        ,
   output  wire                            pico        ,
   input   wire                            poci        ,
-  output  wire  [SPI_NUM_CHIP_SELECT-1:0] cs
+  output  wire  [SPI_NUM_CHIP_SELECT-1:0] cs          ,
+  inout   wire                            i2c_scl     ,
+  inout   wire                            i2c_sda     
+  //output  wire  [PWM_WIDTH-1:0]          pwm_out
 
   );
 
-  // System bus configuration
+  // System bus configuration (UPDATED TO 7 DEVICES)
 
-  localparam NUM_DEVICES    = 5;
+  localparam NUM_DEVICES    = 7;
   localparam D0_RAM         = 0;
   localparam D1_UART        = 1;
   localparam D2_MTIMER      = 2;
   localparam D3_GPIO        = 3;
   localparam D4_SPI         = 4;
+  localparam D5_I2C         = 5;
+  //localparam D6_PWM         = 6;
 
   wire  [NUM_DEVICES*32-1:0] device_start_address;
   wire  [NUM_DEVICES*32-1:0] device_region_size;
@@ -61,6 +72,12 @@ module rvx #(
 
   assign device_start_address [32*D4_SPI      +: 32]  = 32'h8003_0000;
   assign device_region_size   [32*D4_SPI      +: 32]  = 32;
+
+  assign device_start_address [32*D5_I2C      +: 32]  = 32'h8004_0000;
+  assign device_region_size   [32*D5_I2C      +: 32]  = 32;
+
+  //assign device_start_address [32*D6_PWM      +: 32]  = 32'h8005_0000;
+  //assign device_region_size   [32*D6_PWM      +: 32]  = 32;
 
   // RVX 32-bit Processor (Manager Device) <=> System Bus
 
@@ -341,6 +358,66 @@ module rvx #(
     .cs                             (cs                                 )
 
   );
+
+  // I2C signals (open-drain resolution)
+// I2C signals (open-drain resolution)
+wire  i2c_scl_o, i2c_scl_oe, i2c_scl_i;
+wire  i2c_sda_o, i2c_sda_oe, i2c_sda_i;
+
+// CORRECTED open-drain resolution:
+// Drive LOW (1'b0) only if enabled (oe=1) AND output value is 0 (o=0).
+// Otherwise, release to High-Z (1'bz) to let the external pull-up resistor work.
+assign i2c_scl = (i2c_scl_oe && !i2c_scl_o) ? 1'b0 : 1'bz;
+assign i2c_scl_i = i2c_scl;
+
+assign i2c_sda = (i2c_sda_oe && !i2c_sda_o) ? 1'b0 : 1'bz;
+assign i2c_sda_i = i2c_sda;
+
+  rvx_i2c rvx_i2c_instance (
+
+    // Global signals
+
+    .clock                          (clock                              ),
+    .reset                          (reset                              ),
+
+    // IO interface
+
+    .rw_address                     (device_rw_address[4:0]             ),
+    .read_data                      (device_read_data[32*D5_I2C +: 32]  ),
+    .read_request                   (device_read_request[D5_I2C]        ),
+    .read_response                  (device_read_response[D5_I2C]       ),
+    .write_data                     (device_write_data[7:0]             ),
+    .write_strobe                   (device_write_strobe                ),
+    .write_request                  (device_write_request[D5_I2C]       ),
+    .write_response                 (device_write_response[D5_I2C]      ),
+
+    // I2C signals
+
+    .scl_o                          (i2c_scl_o                          ),
+    .scl_oe                         (i2c_scl_oe                         ),
+    .scl_i                          (i2c_scl_i                          ),
+    .sda_o                          (i2c_sda_o                          ),
+    .sda_oe                         (i2c_sda_oe                         ),
+    .sda_i                          (i2c_sda_i                          )
+
+  );
+  
+  // NEW: PWM Peripheral Instantiation
+  //rvx_pwm #(
+   // .PWM_WIDTH                      (PWM_WIDTH                          )
+  //) rvx_pwm_instance (
+ //   .clock                          (clock                              ),
+  //  .reset                          (reset                              ),
+  //  .rw_address                     (device_rw_address[4:0]             ),
+   // .read_data                      (device_read_data[32*D6_PWM +: 32]  ),
+  //  .read_request                   (device_read_request[D6_PWM]        ),
+  //  .read_response                  (device_read_response[D6_PWM]       ),
+ //  .write_data                     (device_write_data                  ),
+ //   .write_strobe                   (device_write_strobe                ),
+ //   .write_request                  (device_write_request[D6_PWM]       ),
+//write_response                 (device_write_response[D6_PWM]      ),
+ //  .pwm_out                        (pwm_out                            )
+  //);
 
   // Avoid warnings about intentionally unused pins/wires
   wire unused_ok =
