@@ -1,107 +1,162 @@
 // ----------------------------------------------------------------------------
 // Copyright (c) 2020-2025 RVX contributors
-//
-// This work is licensed under the MIT License, see LICENSE file for details.
 // SPDX-License-Identifier: MIT
 // ----------------------------------------------------------------------------
-//
-// Bare-metal driver for the rvx_i2c peripheral.
-// Register map matches rvx_i2c.v (base address D5_I2C = 0x8004_0000).
-
-#ifndef RVX_I2C_H
-#define RVX_I2C_H
+// Bare-metal driver for a 16x2 HD44780 LCD via a PCF8574 I2C backpack.
+#ifndef LCD_I2C_H
+#define LCD_I2C_H
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "i2c.h"
 
-typedef struct
-{
-  volatile uint32_t PRESCALE; // 0x00  RW  clock divider
-  volatile uint32_t CMD;      // 0x04  WO  command bits (self-clearing)
-  volatile uint32_t TXDATA;   // 0x08  RW  byte to transmit
-  volatile uint32_t RXDATA;   // 0x0C  RO  last byte received
-  volatile uint32_t STATUS;   // 0x10  RO  {arb_lost, rxack, busy, done}
-} I2cController;
+// Default PCF8574 I2C address (0x27 or 0x3F typically)
+#define LCD_I2C_ADDR 0x27
 
-#define I2C0 ((I2cController *)0x80040000)
+// PCF8574 Pin mappings to HD44780 (Standard Backpack Wiring)
+#define LCD_BACKLIGHT 0x08  // P3
+#define LCD_ENABLE    0x04  // P2
+#define LCD_READWRITE 0x02  // P1 (Tied to GND on most backpacks, always write)
+#define LCD_REGSELECT 0x01  // P0
+#define LCD_DATA_MASK 0xF0  // P4-P7
 
-// CMD bits
-#define I2C_CMD_STA (1u << 0)
-#define I2C_CMD_STO (1u << 1)
-#define I2C_CMD_WR  (1u << 2)
-#define I2C_CMD_RD  (1u << 3)
-#define I2C_CMD_ACK (1u << 4)
+// HD44780 Commands
+#define LCD_CLEARDISPLAY   0x01
+#define LCD_RETURNHOME     0x02
+#define LCD_ENTRYMODESET   0x04
+#define LCD_DISPLAYCONTROL 0x08
+#define LCD_FUNCTIONSET    0x20
+#define LCD_SETDDRAMADDR   0x80
 
-// STATUS bits
-#define I2C_STATUS_DONE     (1u << 0)
-#define I2C_STATUS_BUSY     (1u << 1)
-#define I2C_STATUS_RXACK    (1u << 2)
-#define I2C_STATUS_ARB_LOST (1u << 3)
+// Flags
+#define LCD_DISPLAYON  0x04
+#define LCD_CURSOROFF  0x00
+#define LCD_BLINKOFF   0x00
+#define LCD_ENTRYLEFT  0x02
+#define LCD_4BITMODE   0x00
+#define LCD_2LINE      0x08
+#define LCD_5x8DOTS    0x00
 
-// Set the clock divider. prescale = (clk_freq / (4 * scl_freq)) - 1
-static inline void i2c_init(I2cController *i2c, uint32_t clk_freq, uint32_t scl_freq)
-{
-  uint32_t prescale = (clk_freq / (4u * scl_freq));
-  if (prescale > 0) prescale -= 1;
-  if (prescale > 255) prescale = 255;
-  i2c->PRESCALE = prescale;
+// Row offsets for 16x2 display (HD44780 DDRAM addresses)
+static const uint8_t row_offsets[] = { 0x00, 0x40 };
+
+typedef struct {
+    I2cController *i2c;
+    uint8_t addr;
+    uint8_t backlight;
+    uint8_t displaycontrol;
+    uint8_t displaymode;
+} LcdI2c;
+
+// Helper: Write a single byte to the PCF8574 via I2C
+static inline bool pcf8574_write(LcdI2c *lcd, uint8_t data) {
+    bool ok = i2c_start_write(lcd->i2c, (uint8_t)((lcd->addr << 1) | 0));
+    ok = ok && i2c_write_byte(lcd->i2c, data);
+    i2c_stop(lcd->i2c);
+    return ok;
 }
 
-// Block until the current command finishes, or timeout expires.
-// Returns true if DONE was seen, false on timeout (bus likely stuck -
-// e.g. SCL/SDA not physically connected, no pull-ups, or a slave holding
-// the clock low indefinitely).
-static inline bool i2c_wait_done(I2cController *i2c)
-{
-  uint32_t timeout = 500000;
-  while ((i2c->STATUS & I2C_STATUS_DONE) == 0)
-  {
-    if (--timeout == 0)
-      return false;
-  }
-  return true;
+// Helper: Pulse the Enable pin to latch data into the HD44780
+static inline void lcd_pulse_enable(LcdI2c *lcd, uint8_t data) {
+    pcf8574_write(lcd, data | LCD_ENABLE);
+    for (volatile uint32_t i = 0; i < 50; i++); // ~1us delay
+    pcf8574_write(lcd, data & ~LCD_ENABLE);
+    for (volatile uint32_t i = 0; i < 50; i++); // ~1us delay
 }
 
-// Issue a (repeated) START and transmit one address/data byte, return true if ACKed
-static inline bool i2c_start_write(I2cController *i2c, uint8_t byte)
-{
-  i2c->TXDATA = byte;
-  i2c->CMD = I2C_CMD_STA | I2C_CMD_WR;
-  if (!i2c_wait_done(i2c)) return false;
-  return (i2c->STATUS & I2C_STATUS_RXACK) == 0; // 0 = ACK
+// Helper: Write 4 bits to the LCD (value is the nibble 0x0-0xF to place on D4-D7)
+static inline void lcd_write4bits(LcdI2c *lcd, uint8_t value) {
+    uint8_t data = ((value << 4) & LCD_DATA_MASK) | lcd->backlight;
+    pcf8574_write(lcd, data);
+    lcd_pulse_enable(lcd, data);
 }
 
-// Transmit one more byte on an already-open transaction, return true if ACKed
-static inline bool i2c_write_byte(I2cController *i2c, uint8_t byte)
-{
-  i2c->TXDATA = byte;
-  i2c->CMD = I2C_CMD_WR;
-  if (!i2c_wait_done(i2c)) return false;
-  return (i2c->STATUS & I2C_STATUS_RXACK) == 0;
+// Helper: Write 8 bits (command or data) in 4-bit mode
+static inline void lcd_write8bits(LcdI2c *lcd, uint8_t value, uint8_t mode) {
+    // Send upper 4 bits
+    uint8_t data = (value & LCD_DATA_MASK) | mode | lcd->backlight;
+    pcf8574_write(lcd, data);
+    lcd_pulse_enable(lcd, data);
+
+    // Send lower 4 bits
+    data = ((value << 4) & LCD_DATA_MASK) | mode | lcd->backlight;
+    pcf8574_write(lcd, data);
+    lcd_pulse_enable(lcd, data);
 }
 
-// Read one byte. ack=true to ACK (more bytes follow), false to NACK (last byte).
-// Returns 0xFF on timeout - check i2c_wait_done separately if you need to
-// distinguish a real 0xFF read from a bus timeout.
-static inline uint8_t i2c_read_byte(I2cController *i2c, bool ack)
-{
-  i2c->CMD = I2C_CMD_RD | (ack ? I2C_CMD_ACK : 0);
-  if (!i2c_wait_done(i2c)) return 0xFF;
-  return (uint8_t)i2c->RXDATA;
+static inline void lcd_send_command(LcdI2c *lcd, uint8_t cmd) {
+    lcd_write8bits(lcd, cmd, 0); // RS = 0 for command
+
+    // Delays calibrated for 50MHz RVX clock
+    if (cmd == LCD_CLEARDISPLAY || cmd == LCD_RETURNHOME) {
+        for (volatile uint32_t i = 0; i < 20000; i++); // ~1.5ms
+    } else {
+        for (volatile uint32_t i = 0; i < 500; i++);   // ~40us
+    }
 }
 
-static inline void i2c_stop(I2cController *i2c)
-{
-  i2c->CMD = I2C_CMD_STO;
-  i2c_wait_done(i2c); // best-effort; nothing more to do even if this times out
+static inline void lcd_send_data(LcdI2c *lcd, uint8_t data) {
+    lcd_write8bits(lcd, data, LCD_REGSELECT); // RS = 1 for data
+    for (volatile uint32_t i = 0; i < 500; i++);   // ~40us
 }
 
-// Probe a single 7-bit address: START + address(write) + STOP. Returns true if ACKed.
-static inline bool i2c_probe(I2cController *i2c, uint8_t addr7)
-{
-  bool acked = i2c_start_write(i2c, (uint8_t)((addr7 << 1) | 0)); // write bit = 0
-  i2c_stop(i2c);
-  return acked;
+static inline void lcd_init(LcdI2c *lcd, I2cController *i2c, uint8_t addr) {
+    lcd->i2c = i2c;
+    lcd->addr = addr;
+    lcd->backlight = LCD_BACKLIGHT;
+    lcd->displaycontrol = LCD_DISPLAYON | LCD_CURSOROFF | LCD_BLINKOFF;
+    lcd->displaymode = LCD_ENTRYLEFT;
+
+    // Wait for LCD to power up (>40ms)
+    for (volatile uint32_t i = 0; i < 500000; i++);
+
+    // Initialize in 4-bit mode (HD44780 datasheet sequence)
+    lcd_write4bits(lcd, 0x03);
+    for (volatile uint32_t i = 0; i < 50000; i++); // >4.1ms
+
+    lcd_write4bits(lcd, 0x03);
+    for (volatile uint32_t i = 0; i < 5000; i++);  // >100us
+
+    lcd_write4bits(lcd, 0x03);
+    for (volatile uint32_t i = 0; i < 5000; i++);  // >100us
+
+    lcd_write4bits(lcd, 0x02); // Set 4-bit mode
+
+    // Function set: 4-bit, 2 lines, 5x8 dots
+    lcd_send_command(lcd, LCD_FUNCTIONSET | LCD_4BITMODE | LCD_2LINE | LCD_5x8DOTS);
+    // Display ON, cursor off, blink off
+    lcd_send_command(lcd, LCD_DISPLAYCONTROL | lcd->displaycontrol);
+    // Clear display
+    lcd_send_command(lcd, LCD_CLEARDISPLAY);
+    // Entry mode: left to right, no shift
+    lcd_send_command(lcd, LCD_ENTRYMODESET | lcd->displaymode);
 }
 
-#endif // RVX_I2C_H
+static inline void lcd_clear(LcdI2c *lcd) {
+    lcd_send_command(lcd, LCD_CLEARDISPLAY);
+}
+
+static inline void lcd_set_cursor(LcdI2c *lcd, uint8_t row, uint8_t col) {
+    if (row > 1) row = 1;   // 2 rows: 0-1
+    if (col > 15) col = 15; // 16 columns: 0-15
+    lcd_send_command(lcd, LCD_SETDDRAMADDR | (col + row_offsets[row]));
+}
+
+static inline void lcd_print_string(LcdI2c *lcd, const char *str) {
+    while (*str) {
+        lcd_send_data(lcd, (uint8_t)*str);
+        str++;
+    }
+}
+
+static inline void lcd_backlight_on(LcdI2c *lcd) {
+    lcd->backlight = LCD_BACKLIGHT;
+    pcf8574_write(lcd, lcd->backlight);
+}
+
+static inline void lcd_backlight_off(LcdI2c *lcd) {
+    lcd->backlight = 0;
+    pcf8574_write(lcd, 0);
+}
+
+#endif // LCD_I2C_H
