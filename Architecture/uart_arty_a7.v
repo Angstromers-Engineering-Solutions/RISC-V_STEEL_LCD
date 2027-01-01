@@ -10,7 +10,7 @@ output  wire uart_tx,
 inout   wire [GPIO_WIDTH-1:0] gpio,
 inout   wire i2c_scl,
 inout   wire i2c_sda,
-output  wire pwm_out    // NEW: Physical top-level pin for L298N ENA
+//output  wire pwm_out    // NEW: Physical top-level pin for L298N ENA
 );
 
 // GPIO signals
@@ -69,7 +69,7 @@ rvx #(
 .cs                       (), 
 .i2c_scl                  (i2c_scl                ),
 .i2c_sda                  (i2c_sda                ),
-.pwm_out                  (pwm_out                )  // NEW: Connected to top-level pin
+//.pwm_out                  (pwm_out                )  // NEW: Connected to top-level pin
 );
 
 endmodule
